@@ -1,0 +1,1 @@
+{"root":["./src/app.tsx","./src/api.ts","./src/main.tsx","./src/types.ts","./src/components/authscreen.tsx","./src/components/gametable.tsx","./src/components/lobbyscreen.tsx","./src/components/playingcard.tsx","./src/components/waitingroom.tsx","./src/utils/meldpreview.ts"],"version":"5.9.3"}
