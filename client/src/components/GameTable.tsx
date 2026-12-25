@@ -22,6 +22,7 @@ interface GameTableProps {
   currentUserId: string;
   onDrawStock: () => Promise<void>;
   onDrawDiscard: () => Promise<void>;
+  onDrawFirstDiscard: () => Promise<void>;
   onCancelPickup: () => Promise<void>;
   onOpenMelds: (groups: string[][]) => Promise<void>;
   onLayMeld: (cardIds: string[]) => Promise<void>;
@@ -41,6 +42,7 @@ export const GameTable: React.FC<GameTableProps> = ({
   currentUserId,
   onDrawStock,
   onDrawDiscard,
+  onDrawFirstDiscard,
   onCancelPickup,
   onOpenMelds,
   onLayMeld,
@@ -244,6 +246,18 @@ export const GameTable: React.FC<GameTableProps> = ({
 
   const canPlayPhase = isMyTurn && match.turnPhase === 'PLAY';
   const canDrawPhase = isMyTurn && match.turnPhase === 'DRAW';
+  const firstCardOnTop = Boolean(
+    match.firstDiscardAvailable &&
+      match.firstDiscardCard &&
+      match.discardTop &&
+      match.firstDiscardCard.id === match.discardTop.id,
+  );
+  const firstCardBuried = Boolean(
+    match.firstDiscardAvailable &&
+      match.firstDiscardCard &&
+      match.discardTop &&
+      match.firstDiscardCard.id !== match.discardTop.id,
+  );
   const latestRound = match.roundHistory[match.roundHistory.length - 1];
 
   return (
@@ -377,19 +391,40 @@ export const GameTable: React.FC<GameTableProps> = ({
                 }}
               >
                 {match.discardTop ? (
-                  <PlayingCard card={match.discardTop} size="md" />
+                  <PlayingCard
+                    card={match.discardTop}
+                    size="md"
+                    badge={firstCardOnTop ? '1ST FREE' : undefined}
+                  />
                 ) : (
                   <div className="empty-discard">Empty</div>
                 )}
                 <span className="pile-label">
                   {canDrawPhase && match.discardTop
-                    ? 'Pick Discard'
+                    ? firstCardOnTop
+                      ? 'Take First (Free)'
+                      : 'Pick Discard'
                     : canPlayPhase && selectedIds.length === 1
                     ? 'Click to Discard'
                     : `Discard (${match.discardCount})`}
                 </span>
               </button>
             </div>
+
+            {firstCardBuried && match.firstDiscardCard && (
+              <button
+                type="button"
+                className={`pile-btn first-card-btn ${canDrawPhase ? 'is-actionable' : ''}`}
+                disabled={!canDrawPhase || busy}
+                onClick={() => runAction(onDrawFirstDiscard)}
+                title="First served card stays freely claimable during the first cycle"
+              >
+                <PlayingCard card={match.firstDiscardCard} size="md" badge="1ST FREE" />
+                <span className="pile-label">
+                  {canDrawPhase ? 'Take First (Free)' : 'First Card'}
+                </span>
+              </button>
+            )}
           </div>
 
           {/* Melds on the table */}
@@ -614,7 +649,13 @@ export const GameTable: React.FC<GameTableProps> = ({
                 size="lg"
                 selected={selectedIds.includes(card.id)}
                 highlighted={card.id === match.pickedDiscardCardId}
-                badge={card.id === match.pickedDiscardCardId ? 'PICKED' : undefined}
+                badge={
+                  card.id === match.pickedDiscardCardId
+                    ? match.pickedDiscardIsFree
+                      ? '1ST FREE'
+                      : 'PICKED'
+                    : undefined
+                }
                 onClick={() => toggleSelect(card.id)}
                 draggable
                 onDragStart={() => setDragCardId(card.id)}
@@ -685,6 +726,11 @@ export const GameTable: React.FC<GameTableProps> = ({
               <li>
                 <strong>Valid Melds:</strong> Sets (3–4 cards, same rank, distinct suits) and Runs
                 (3–13 consecutive cards, same suit; Ace low in A-2-3 = 1 pt, high in Q-K-A = 11 pts).
+              </li>
+              <li>
+                <strong>First Served Card:</strong> During the first cycle around the table, the
+                very first flipped card stays freely claimable by any player (no need to meld it
+                immediately), even if earlier players passed and discarded over it.
               </li>
               <li>
                 <strong>Lay Off & Joker Swap:</strong> After opening, select cards and click any glowing

@@ -99,10 +99,13 @@ export interface MatchState {
   turnPhase: 'DRAW' | 'PLAY';
   currentPlayerId: string | null;
   pickedDiscardCardId: string | null;
+  pickedDiscardIsFree?: boolean;
   actedThisTurn: boolean;
   stockCount: number;
   discardTop: Card | null;
   discardCount: number;
+  firstDiscardAvailable?: boolean;
+  firstDiscardCard?: Card | null;
   tableMelds: TableMeld[];
   lastAction: {
     type: string;

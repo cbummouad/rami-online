@@ -185,6 +185,7 @@ export const App: React.FC = () => {
       currentUserId={user.id}
       onDrawStock={() => emitAck(socketRef.current, 'game:drawStock')}
       onDrawDiscard={() => emitAck(socketRef.current, 'game:drawDiscard')}
+      onDrawFirstDiscard={() => emitAck(socketRef.current, 'game:drawFirstDiscard')}
       onCancelPickup={() => emitAck(socketRef.current, 'game:cancelPickup')}
       onOpenMelds={(groups) => emitAck(socketRef.current, 'game:openMelds', { groups })}
       onLayMeld={(cardIds) => emitAck(socketRef.current, 'game:layMeld', { cardIds })}

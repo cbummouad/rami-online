@@ -3,6 +3,7 @@ import { validateMeld, validateOpeningMelds } from './validator.js';
 import {
   drawFromStock,
   drawFromDiscard,
+  drawFirstDiscard,
   openMelds,
   layMeld,
   layoffCards,
@@ -131,8 +132,21 @@ export function playBotTurn(match, botId) {
   // 1. DRAW phase
   if (match.turnPhase === 'DRAW') {
     let drewDiscard = false;
+    if (match.firstDiscardAvailable && match.firstDiscardCardId) {
+      const firstCard = match.discardPile.find((c) => c.id === match.firstDiscardCardId);
+      if (firstCard) {
+        const beforeMelds = findBestMeldsInHand(bot.hand);
+        const beforePts = beforeMelds.reduce((s, m) => s + m.res.points, 0);
+        const afterMelds = findBestMeldsInHand([...bot.hand, firstCard]);
+        const afterPts = afterMelds.reduce((s, m) => s + m.res.points, 0);
+        if (firstCard.isJoker || afterPts > beforePts || afterMelds.length > beforeMelds.length) {
+          drawFirstDiscard(match, botId);
+          drewDiscard = true;
+        }
+      }
+    }
     const topDiscard = match.discardPile[match.discardPile.length - 1];
-    if (topDiscard && bot.hasOpened) {
+    if (!drewDiscard && topDiscard && bot.hasOpened) {
       const canLayoffImmediately = match.tableMelds.some((m) =>
         validateMeld([...m.orderedCards, topDiscard]).valid,
       );

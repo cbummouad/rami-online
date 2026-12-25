@@ -51,6 +51,13 @@ export function createMatch(players, customSettings = {}) {
     currentPlayerIndex: 0,
     turnPhase: 'DRAW', // 'DRAW' | 'PLAY'
     pickedDiscardCardId: null,
+    pickedDiscardIsFree: false,
+    pickedDiscardIndex: null,
+    firstDiscardCardId: null,
+    firstDiscardAvailable: false,
+    firstDiscardClaimedById: null,
+    firstDiscardTurnsElapsed: 0,
+    firstDiscardCycleCount: 0,
     actedThisTurn: false,
     lastAction: null,
     roundHistory: [],
@@ -85,14 +92,21 @@ export function dealRound(match) {
     }
   }
 
-  // Flip 1 card to start the discard pile
+  // Flip 1 card to start the discard pile (stays freely claimable during the first cycle)
   const firstDiscard = deck.pop();
   match.stock = deck;
-  match.discardPile = [firstDiscard];
+  match.discardPile = firstDiscard ? [firstDiscard] : [];
   match.tableMelds = [];
   match.status = 'IN_PROGRESS';
   match.turnPhase = 'DRAW';
   match.pickedDiscardCardId = null;
+  match.pickedDiscardIsFree = false;
+  match.pickedDiscardIndex = null;
+  match.firstDiscardCardId = firstDiscard ? firstDiscard.id : null;
+  match.firstDiscardAvailable = Boolean(firstDiscard);
+  match.firstDiscardClaimedById = null;
+  match.firstDiscardTurnsElapsed = 0;
+  match.firstDiscardCycleCount = activePlayers.length;
   match.actedThisTurn = false;
 
   // Start with the first non-eliminated player after dealer
@@ -136,9 +150,18 @@ function recycleDiscardIntoStock(match) {
   if (match.stock.length > 0) return;
   if (match.discardPile.length <= 1) return;
   const topDiscard = match.discardPile[match.discardPile.length - 1];
-  const toRecycle = match.discardPile.slice(0, -1);
+  const keepFirst =
+    match.firstDiscardAvailable &&
+    match.firstDiscardCardId &&
+    topDiscard.id !== match.firstDiscardCardId
+      ? match.discardPile.find((c) => c.id === match.firstDiscardCardId) || null
+      : null;
+  const toRecycle = match.discardPile
+    .slice(0, -1)
+    .filter((c) => !keepFirst || c.id !== keepFirst.id);
+  if (toRecycle.length === 0) return;
   match.stock = shuffle(toRecycle);
-  match.discardPile = [topDiscard];
+  match.discardPile = keepFirst ? [keepFirst, topDiscard] : [topDiscard];
 }
 
 /**
@@ -155,6 +178,8 @@ export function drawFromStock(match, playerId) {
   player.hand.push(card);
   match.turnPhase = 'PLAY';
   match.pickedDiscardCardId = null;
+  match.pickedDiscardIsFree = false;
+  match.pickedDiscardIndex = null;
   match.actedThisTurn = false;
   player.openedBeforeThisTurn = player.hasOpened;
   match.lastAction = {
@@ -166,7 +191,41 @@ export function drawFromStock(match, playerId) {
 }
 
 /**
+ * Claim the first served card freely during the opening cycle, even if buried under later discards.
+ */
+export function drawFirstDiscard(match, playerId) {
+  const player = assertPlayerTurn(match, playerId, 'DRAW');
+  if (!match.firstDiscardAvailable || !match.firstDiscardCardId) {
+    throw new Error('The first served card is no longer available.');
+  }
+  const idx = match.discardPile.findIndex((c) => c.id === match.firstDiscardCardId);
+  if (idx === -1) {
+    match.firstDiscardAvailable = false;
+    throw new Error('The first served card is no longer in the discard pile.');
+  }
+
+  const [card] = match.discardPile.splice(idx, 1);
+  player.hand.push(card);
+  match.firstDiscardAvailable = false;
+  match.firstDiscardClaimedById = player.id;
+  match.turnPhase = 'PLAY';
+  match.pickedDiscardCardId = card.id;
+  match.pickedDiscardIsFree = true;
+  match.pickedDiscardIndex = idx;
+  match.actedThisTurn = false;
+  player.openedBeforeThisTurn = player.hasOpened;
+  match.lastAction = {
+    type: 'DRAW_FIRST_DISCARD',
+    playerId: player.id,
+    card,
+    message: `${player.displayName} took the first served card!`,
+  };
+  return { drawnCard: card };
+}
+
+/**
  * Draw the top card from the discard pile.
+ * If the first served card is still on top and available, claims it freely under Moroccan Rami rules.
  */
 export function drawFromDiscard(match, playerId) {
   const player = assertPlayerTurn(match, playerId, 'DRAW');
@@ -174,10 +233,17 @@ export function drawFromDiscard(match, playerId) {
     throw new Error('Discard pile is empty.');
   }
 
+  const topDiscard = match.discardPile[match.discardPile.length - 1];
+  if (match.firstDiscardAvailable && topDiscard.id === match.firstDiscardCardId) {
+    return drawFirstDiscard(match, playerId);
+  }
+
   const card = match.discardPile.pop();
   player.hand.push(card);
   match.turnPhase = 'PLAY';
   match.pickedDiscardCardId = card.id;
+  match.pickedDiscardIsFree = false;
+  match.pickedDiscardIndex = match.discardPile.length;
   match.actedThisTurn = false;
   player.openedBeforeThisTurn = player.hasOpened;
   match.lastAction = {
@@ -202,8 +268,20 @@ export function cancelDiscardPickup(match, playerId) {
     throw new Error('Picked card is no longer in hand.');
   }
   const [card] = player.hand.splice(idx, 1);
-  match.discardPile.push(card);
+  if (match.pickedDiscardIsFree) {
+    const restoreIdx = Math.min(
+      Math.max(0, match.pickedDiscardIndex ?? 0),
+      match.discardPile.length,
+    );
+    match.discardPile.splice(restoreIdx, 0, card);
+    match.firstDiscardAvailable = true;
+    match.firstDiscardClaimedById = null;
+  } else {
+    match.discardPile.push(card);
+  }
   match.pickedDiscardCardId = null;
+  match.pickedDiscardIsFree = false;
+  match.pickedDiscardIndex = null;
   match.turnPhase = 'DRAW';
   match.lastAction = {
     type: 'CANCEL_PICKUP',
@@ -430,7 +508,7 @@ export function discardCard(match, playerId, cardId) {
     if (cardId === match.pickedDiscardCardId) {
       throw new Error('You cannot discard the exact card you just picked from the discard pile.');
     }
-    if (match.settings.discardRule === 'must_meld') {
+    if (match.settings.discardRule === 'must_meld' && !match.pickedDiscardIsFree) {
       const stillInHand = player.hand.some((c) => c.id === match.pickedDiscardCardId);
       if (stillInHand) {
         throw new Error('Under "Must Meld" rules, you must play the card you picked from the discard pile before ending your turn (or undo pickup).');
@@ -441,7 +519,16 @@ export function discardCard(match, playerId, cardId) {
   const [discarded] = player.hand.splice(cardIdx, 1);
   match.discardPile.push(discarded);
   match.pickedDiscardCardId = null;
+  match.pickedDiscardIsFree = false;
+  match.pickedDiscardIndex = null;
   match.actedThisTurn = false;
+
+  if (match.firstDiscardAvailable) {
+    match.firstDiscardTurnsElapsed += 1;
+    if (match.firstDiscardTurnsElapsed >= match.firstDiscardCycleCount) {
+      match.firstDiscardAvailable = false;
+    }
+  }
 
   if (player.hand.length === 0) {
     concludeRound(match, player);
@@ -595,10 +682,18 @@ export function serializeForPlayer(match, viewerPlayerId) {
       match.players[match.currentPlayerIndex]?.id === viewerPlayerId
         ? match.pickedDiscardCardId
         : null,
+    pickedDiscardIsFree:
+      match.players[match.currentPlayerIndex]?.id === viewerPlayerId
+        ? Boolean(match.pickedDiscardIsFree)
+        : false,
     actedThisTurn: match.actedThisTurn,
     stockCount: match.stock.length,
     discardTop: match.discardPile[match.discardPile.length - 1] || null,
     discardCount: match.discardPile.length,
+    firstDiscardAvailable: Boolean(match.firstDiscardAvailable),
+    firstDiscardCard: match.firstDiscardAvailable
+      ? match.discardPile.find((c) => c.id === match.firstDiscardCardId) || null
+      : null,
     tableMelds: match.tableMelds,
     lastAction: match.lastAction,
     roundHistory: match.roundHistory,

@@ -5,6 +5,7 @@ import {
   createMatch,
   drawFromStock,
   drawFromDiscard,
+  drawFirstDiscard,
   cancelDiscardPickup,
   openMelds,
   layMeld,
@@ -446,6 +447,10 @@ export function setupSocketServer(io) {
 
     socket.on('game:drawDiscard', (_p, ack) => {
       runGameAction(ack, (room) => drawFromDiscard(room.match, user.id));
+    });
+
+    socket.on('game:drawFirstDiscard', (_p, ack) => {
+      runGameAction(ack, (room) => drawFirstDiscard(room.match, user.id));
     });
 
     socket.on('game:cancelPickup', (_p, ack) => {

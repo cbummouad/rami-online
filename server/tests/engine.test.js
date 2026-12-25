@@ -11,6 +11,7 @@ import {
   createMatch,
   drawFromStock,
   drawFromDiscard,
+  drawFirstDiscard,
   cancelDiscardPickup,
   openMelds,
   layoffCards,
@@ -160,19 +161,86 @@ test('Discard pickup rule: must meld picked card and cancelDiscardPickup works',
     { id: 'p2', username: 'bob', displayName: 'Bob' },
   ]);
   const bob = match.players[1];
-  const topDiscard = match.discardPile[match.discardPile.length - 1];
+  const alice = match.players[0];
 
-  drawFromDiscard(match, 'p2');
+  // Bob passes on the first served card by drawing from stock and discarding
+  drawFromStock(match, 'p2');
+  const bobDiscard = bob.hand[0];
+  discardCard(match, 'p2', bobDiscard.id);
+
+  // Alice picks Bob's normal top discard (subject to must_meld)
+  drawFromDiscard(match, 'p1');
   assert.equal(match.turnPhase, 'PLAY');
-  assert.throws(() => discardCard(match, 'p2', topDiscard.id));
-  // Try discarding a different card while still holding picked discard under must_meld
-  const otherCard = bob.hand.find((c) => c.id !== topDiscard.id);
-  assert.throws(() => discardCard(match, 'p2', otherCard.id));
+  assert.equal(match.pickedDiscardIsFree, false);
+  assert.throws(() => discardCard(match, 'p1', bobDiscard.id));
+  const otherCard = alice.hand.find((c) => c.id !== bobDiscard.id);
+  assert.throws(() => discardCard(match, 'p1', otherCard.id));
 
   // Cancel pickup returns card and restores DRAW phase
-  cancelDiscardPickup(match, 'p2');
+  cancelDiscardPickup(match, 'p1');
   assert.equal(match.turnPhase, 'DRAW');
-  assert.equal(match.discardPile[match.discardPile.length - 1].id, topDiscard.id);
+  assert.equal(match.discardPile[match.discardPile.length - 1].id, bobDiscard.id);
+  // First served card is still available for Alice since she hasn't finished her turn
+  assert.equal(match.firstDiscardAvailable, true);
+});
+
+test('First served card stays freely claimable around the first cycle even when buried', () => {
+  const match = createMatch([
+    { id: 'p1', username: 'alice', displayName: 'Alice' },
+    { id: 'p2', username: 'bob', displayName: 'Bob' },
+    { id: 'p3', username: 'karim', displayName: 'Karim' },
+  ]);
+  const firstCard = match.discardPile[0];
+  assert.equal(match.firstDiscardAvailable, true);
+  assert.equal(match.firstDiscardCardId, firstCard.id);
+
+  // Turn 1 (Bob) passes and discards over the first card
+  drawFromStock(match, 'p2');
+  const bobDiscard = match.players[1].hand[0];
+  discardCard(match, 'p2', bobDiscard.id);
+  assert.equal(match.firstDiscardAvailable, true);
+  assert.equal(match.discardPile[0].id, firstCard.id);
+  assert.equal(match.discardPile[1].id, bobDiscard.id);
+
+  // Turn 2 (Karim) claims the buried first card freely
+  drawFirstDiscard(match, 'p3');
+  assert.equal(match.firstDiscardAvailable, false);
+  assert.equal(match.pickedDiscardIsFree, true);
+  assert.equal(match.discardPile.length, 1);
+  assert.equal(match.discardPile[0].id, bobDiscard.id);
+  assert.ok(match.players[2].hand.some((c) => c.id === firstCard.id));
+
+  // Undo restores first card back to index 0 and re-enables availability
+  cancelDiscardPickup(match, 'p3');
+  assert.equal(match.firstDiscardAvailable, true);
+  assert.equal(match.discardPile[0].id, firstCard.id);
+  assert.equal(match.discardPile[1].id, bobDiscard.id);
+
+  // Claim again and discard a different card (allowed even under must_meld!)
+  drawFirstDiscard(match, 'p3');
+  assert.throws(() => discardCard(match, 'p3', firstCard.id));
+  const otherCard = match.players[2].hand.find((c) => c.id !== firstCard.id);
+  discardCard(match, 'p3', otherCard.id);
+  assert.equal(match.firstDiscardAvailable, false);
+  assert.ok(match.players[2].hand.some((c) => c.id === firstCard.id));
+});
+
+test('First served card expires after one full cycle if nobody claims it', () => {
+  const match = createMatch([
+    { id: 'p1', username: 'alice', displayName: 'Alice' },
+    { id: 'p2', username: 'bob', displayName: 'Bob' },
+  ]);
+
+  // Turn 1: Bob draws from stock & discards
+  drawFromStock(match, 'p2');
+  discardCard(match, 'p2', match.players[1].hand[0].id);
+  assert.equal(match.firstDiscardAvailable, true);
+
+  // Turn 2: Alice draws from stock & discards -> full cycle complete, first card expires
+  drawFromStock(match, 'p1');
+  discardCard(match, 'p1', match.players[0].hand[0].id);
+  assert.equal(match.firstDiscardAvailable, false);
+  assert.throws(() => drawFirstDiscard(match, 'p2'));
 });
 
 test('Bot vs Bot completes turns cleanly without errors', () => {
